@@ -13,7 +13,7 @@ final authStateProvider = StreamProvider<AuthState>((ref) {
 
 /// المستخدم الحالي (أو null إن لم يكن مسجلاً)
 final currentUserProvider = Provider<User?>((ref) {
-  final authState = ref.watch(authStateProvider).valueOrNull;
+  final authState = ref.watch(authStateProvider).asData?.value;
   return authState?.session?.user ??
       ref.watch(supabaseClientProvider).auth.currentUser;
 });
