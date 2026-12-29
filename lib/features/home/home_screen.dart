@@ -1,48 +1,127 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../../core/config/app_config.dart';
-import '../auth/auth_providers.dart';
+typedef NoteRow = Map<String, dynamic>;
 
-class HomeScreen extends ConsumerWidget {
+class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final user = ref.watch(currentUserProvider);
+  State<HomeScreen> createState() => _HomeScreenState();
+}
 
+class _HomeScreenState extends State<HomeScreen> {
+  final _supabase = Supabase.instance.client;
+  final _titleController = TextEditingController();
+  final _bodyController = TextEditingController();
+
+  late Future<List<NoteRow>> _notesFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _notesFuture = _fetchNotes();
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _bodyController.dispose();
+    super.dispose();
+  }
+
+  Future<List<NoteRow>> _fetchNotes() async {
+    final userId = _supabase.auth.currentUser?.id;
+    if (userId == null) return <NoteRow>[];
+
+    final rows = await _supabase
+        .from('wansa_notes')
+        .select('id, title, body, created_at, updated_at')
+        .eq('user_id', userId)
+        .order('created_at', ascending: false);
+
+    return (rows as List)
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  }
+
+  Future<void> _addNote() async {
+    final userId = _supabase.auth.currentUser?.id;
+    final title = _titleController.text.trim();
+    final body = _bodyController.text.trim();
+    if (userId == null || title.isEmpty) return;
+
+    await _supabase.from('wansa_notes').insert({
+      'user_id': userId,
+      'title': title,
+      'body': body,
+    });
+
+    _titleController.clear();
+    _bodyController.clear();
+    setState(() => _notesFuture = _fetchNotes());
+  }
+
+  Future<void> _deleteNote(String id) async {
+    await _supabase.from('wansa_notes').delete().eq('id', id);
+    setState(() => _notesFuture = _fetchNotes());
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text(AppConfig.appName),
-        actions: [
-          IconButton(
-            tooltip: 'تسجيل الخروج',
-            icon: const Icon(Icons.logout),
-            onPressed: () async {
-              await ref.read(supabaseClientProvider).auth.signOut();
-            },
-          ),
-        ],
-      ),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.waving_hand, size: 48, color: Color(0xFF0F766E)),
-              const SizedBox(height: 16),
-              const Text(
-                'أهلاً بك في ونسة!',
-                style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+      appBar: AppBar(title: const Text('ونسة — الملاحظات')),
+      body: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          children: [
+            TextField(
+              controller: _titleController,
+              decoration: const InputDecoration(labelText: 'العنوان'),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _bodyController,
+              decoration: const InputDecoration(labelText: 'المحتوى'),
+            ),
+            const SizedBox(height: 12),
+            ElevatedButton(
+              onPressed: _addNote,
+              child: const Text('إضافة ملاحظة'),
+            ),
+            const SizedBox(height: 16),
+            Expanded(
+              child: FutureBuilder<List<NoteRow>>(
+                future: _notesFuture,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  if (snapshot.hasError) {
+                    return Center(child: Text('خطأ: ${snapshot.error}'));
+                  }
+                  final notes = snapshot.data ?? const <NoteRow>[];
+                  if (notes.isEmpty) {
+                    return const Center(child: Text('لا توجد ملاحظات بعد'));
+                  }
+                  return ListView.builder(
+                    itemCount: notes.length,
+                    itemBuilder: (context, i) {
+                      final note = notes[i];
+                      return ListTile(
+                        title: Text(note['title']?.toString() ?? ''),
+                        subtitle: Text(note['body']?.toString() ?? ''),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.delete),
+                          onPressed: () => _deleteNote(note['id'].toString()),
+                        ),
+                      );
+                    },
+                  );
+                },
               ),
-              const SizedBox(height: 8),
-              Text(
-                user?.email ?? 'مستخدم مسجل',
-                style: Theme.of(context).textTheme.bodyLarge,
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
